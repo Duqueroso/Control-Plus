@@ -100,18 +100,8 @@ export default function MonthlyClosuresPage() {
 
   const { data: salesData = [], isLoading: isLoadingSales } = useQuery({
     queryKey: ['sales-months', selectedYear],
-    queryFn: async () => {
-      const result: { month: number; total: number; count: number }[] = []
-      for (let m = 1; m <= 12; m++) {
-        const sales = await salesService.getSalesByMonth(m, selectedYear)
-        result.push({
-          month: m,
-          total: sales.reduce((acc, s) => acc + Number(s.total), 0),
-          count: sales.length,
-        })
-      }
-      return result
-    },
+    queryFn: () => salesService.getMonthlySalesSummary(selectedYear),
+    refetchOnMount: 'always',
   })
 
   const { data: expensesData = [], isLoading: isLoadingExpenses } = useQuery({
@@ -139,7 +129,7 @@ export default function MonthlyClosuresPage() {
     const salesInfo = salesData.find((s) => s.month === m.month)
     const expensesInfo = expensesData.find((e) => e.month === m.month)
 
-    const totalSales = salesInfo?.total || 0
+    const totalSales = salesInfo?.total_sales || 0
     const totalExpenses = expensesInfo?.total || 0
     const closingBalance = totalSales - totalExpenses - m.totalReinvestments
 
@@ -148,7 +138,7 @@ export default function MonthlyClosuresPage() {
       totalSales,
       totalExpenses,
       closingBalance,
-      salesCount: salesInfo?.count || 0,
+      salesCount: salesInfo?.sales_count || 0,
     }
   })
 

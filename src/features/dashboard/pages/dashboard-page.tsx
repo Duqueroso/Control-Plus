@@ -79,15 +79,33 @@ function getMonthName(month: number): string {
 
 export default function DashboardPage() {
   const [isReportDialogOpen, setIsReportDialogOpen] = useState(false)
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1)
 
   const { data: products = [], isLoading: isLoadingProducts } = useQuery({
     queryKey: ['products'],
     queryFn: inventoryService.getAllProducts,
   })
 
-  const { data: sales = [], isLoading: isLoadingSales } = useQuery({
-    queryKey: ['sales'],
-    queryFn: salesService.getSales,
+  const { data: todaySummary, isLoading: isLoadingTodaySales } = useQuery({
+    queryKey: ['sales-summary', 'today', today.toISOString()],
+    queryFn: () => salesService.getSalesSummary(today.toISOString(), tomorrow.toISOString()),
+    refetchOnMount: 'always',
+  })
+
+  const { data: monthSummary, isLoading: isLoadingMonthSales } = useQuery({
+    queryKey: ['sales-summary', 'month', monthStart.toISOString()],
+    queryFn: () => salesService.getSalesSummary(monthStart.toISOString(), nextMonthStart.toISOString()),
+    refetchOnMount: 'always',
+  })
+
+  const { data: allTimeSummary, isLoading: isLoadingAllSales } = useQuery({
+    queryKey: ['sales-summary', 'all'],
+    queryFn: () => salesService.getSalesSummary(),
+    refetchOnMount: 'always',
   })
 
   const { data: expenses = [], isLoading: isLoadingExpenses } = useQuery({
@@ -102,7 +120,7 @@ export default function DashboardPage() {
     },
   })
 
-  const { data: availableBalance = 0 } = useQuery({
+  const { data: availableBalance = 0, isLoading: isLoadingAvailableBalance } = useQuery({
     queryKey: ['available-balance'],
     queryFn: reinvestmentService.getAvailableBalance,
   })
@@ -112,38 +130,12 @@ export default function DashboardPage() {
     queryFn: monthlyClosureService.getClosures,
   })
 
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  const todaySales = sales.filter((s) => {
-    const saleDate = new Date(s.created_at)
-    saleDate.setHours(0, 0, 0, 0)
-    return saleDate.getTime() === today.getTime() && s.status === 'completed'
-  })
-
-  const todayTotal = todaySales.reduce((acc, s) => acc + Number(s.total), 0)
-
-  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1)
-  const monthSales = sales.filter((s) => {
-    const saleDate = new Date(s.created_at)
-    return saleDate >= monthStart && s.status === 'completed'
-  })
-  const monthTotal = monthSales.reduce((acc, s) => acc + Number(s.total), 0)
-
-  const monthlyProfit = monthSales.reduce((acc, sale) => {
-    return acc + (sale.sale_items || []).reduce((itemAcc, item) => {
-      const purchasePrice = (item as { products?: { purchase_price: number } }).products?.purchase_price || 0
-      const salePrice = Number(item.unit_price)
-      const quantity = Number(item.quantity)
-      return itemAcc + ((salePrice - purchasePrice) * quantity)
-    }, 0)
-  }, 0)
+  const todayTotal = todaySummary?.total_sales || 0
+  const monthTotal = monthSummary?.total_sales || 0
+  const monthlyProfit = monthSummary?.estimated_profit || 0
 
   const profitMargin = monthTotal > 0 ? ((monthlyProfit / monthTotal) * 100).toFixed(1) : '0'
-
-  const totalSalesAmount = sales
-    .filter((s) => s.status === 'completed')
-    .reduce((acc, s) => acc + Number(s.total), 0)
+  const totalSalesAmount = allTimeSummary?.total_sales || 0
 
   const totalExpenses = expenses.reduce((acc, e) => acc + Number(e.amount), 0)
 
@@ -169,17 +161,17 @@ export default function DashboardPage() {
           title="Ventas del día"
           value={formatCurrency(todayTotal)}
           icon={DollarSign}
-          trend={todaySales.length > 0 ? `${todaySales.length} ventas` : undefined}
-          isLoading={isLoadingSales}
+          trend={todaySummary?.sales_count ? `${todaySummary.sales_count} ventas` : undefined}
+          isLoading={isLoadingTodaySales}
           accentColor="#0A4174"
         />
         <StatCard
           title="Ventas del mes"
           value={formatCurrency(monthTotal)}
           icon={TrendingUp}
-          trend={`${monthSales.length} ventas`}
+          trend={`${monthSummary?.sales_count || 0} ventas`}
           trendUp
-          isLoading={isLoadingSales}
+          isLoading={isLoadingMonthSales}
           accentColor="#49769F"
         />
         <StatCard
@@ -188,7 +180,7 @@ export default function DashboardPage() {
           icon={TrendingUp}
           trend={`Margen ${profitMargin}%`}
           trendUp
-          isLoading={isLoadingSales}
+          isLoading={isLoadingMonthSales}
           accentColor="#7BBDE8"
         />
       </div>
@@ -198,8 +190,8 @@ export default function DashboardPage() {
           title="Ventas totales"
           value={formatCurrency(totalSalesAmount)}
           icon={DollarSign}
-          trend={`${sales.filter((s) => s.status === 'completed').length} ventas`}
-          isLoading={isLoadingSales}
+          trend={`${allTimeSummary?.sales_count || 0} ventas`}
+          isLoading={isLoadingAllSales}
           accentColor="#0D7C3E"
         />
         <StatCard
@@ -207,7 +199,7 @@ export default function DashboardPage() {
           value={formatCurrency(availableBalance)}
           icon={RefreshCw}
           trend="Después de reinversiones"
-          isLoading={isLoadingSales}
+          isLoading={isLoadingAvailableBalance}
           accentColor="#059669"
         />
         <StatCard
@@ -291,7 +283,7 @@ export default function DashboardPage() {
               </div>
               <div className="text-right">
                 <p className="text-lg font-bold text-green-600">{formatCurrency(monthTotal)}</p>
-                <p className="text-xs text-muted-foreground">{monthSales.length} ventas</p>
+                <p className="text-xs text-muted-foreground">{monthSummary?.sales_count || 0} ventas</p>
               </div>
             </div>
 

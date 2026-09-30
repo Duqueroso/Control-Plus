@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { Package, ArrowRight, XCircle, Search, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -54,18 +54,22 @@ export default function SalesHistoryPage() {
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
-  const [localSales, setLocalSales] = useState<Sale[]>([])
   const [currentPage, setCurrentPage] = useState(1)
   const ITEMS_PER_PAGE = 25
 
-  const { data: sales = [], isLoading } = useQuery({
-    queryKey: ['sales'],
-    queryFn: salesService.getSales,
+  const { data: sales = [], isLoading: isLoadingSales } = useQuery({
+    queryKey: ['sales-history'],
+    queryFn: salesService.getAllSales,
+    refetchOnMount: 'always',
   })
 
-  useEffect(() => {
-    setLocalSales(sales)
-  }, [sales])
+  const { data: salesSummary, isLoading: isLoadingSummary } = useQuery({
+    queryKey: ['sales-summary', 'all'],
+    queryFn: () => salesService.getSalesSummary(),
+    refetchOnMount: 'always',
+  })
+
+  const isLoading = isLoadingSales || isLoadingSummary
 
   const cancelSaleMutation = useMutation({
     mutationFn: () => {
@@ -79,33 +83,14 @@ export default function SalesHistoryPage() {
       )
     },
     onSuccess: () => {
-      const saleIdToCancel = selectedSale?.id
-
-      queryClient.setQueryData<Sale[]>(['sales'], (oldData) => {
-        if (!oldData) return []
-        return oldData.map((sale) =>
-          sale.id === saleIdToCancel ? { ...sale, status: 'cancelled' as const } : sale
-        )
-      })
-
-      queryClient.setQueryData<Sale[]>(['products-all'], (oldData) => {
-        if (!oldData) return []
-        return oldData
-      })
-
-      const updatedSales = queryClient.getQueryData<Sale[]>(['sales'])
-      if (updatedSales) {
-        setLocalSales(updatedSales)
-      }
-
-      if (saleIdToCancel && updatedSales) {
-        const updatedSale = updatedSales.find((s: Sale) => s.id === saleIdToCancel)
-        if (updatedSale) {
-          setSelectedSale(updatedSale)
-        }
+      if (selectedSale) {
+        setSelectedSale({ ...selectedSale, status: 'cancelled' })
       }
 
       toast.success('Venta cancelada y stock revertido')
+      queryClient.invalidateQueries({ queryKey: ['sales-history'] })
+      queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
+      queryClient.invalidateQueries({ queryKey: ['products-all'] })
       queryClient.invalidateQueries({ queryKey: ['available-balance'] })
       queryClient.invalidateQueries({ queryKey: ['reinvestments'] })
       queryClient.invalidateQueries({ queryKey: ['reinvestments-total'] })
@@ -127,16 +112,12 @@ export default function SalesHistoryPage() {
   }
 
   const filteredSales = searchQuery
-    ? localSales.filter(
+    ? sales.filter(
         (sale) =>
           sale.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
           sale.total.toString().includes(searchQuery)
       )
-    : localSales
-
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [searchQuery])
+    : sales
 
   const totalPages = Math.ceil(filteredSales.length / ITEMS_PER_PAGE)
   const paginatedSales = useMemo(() => {
@@ -144,13 +125,9 @@ export default function SalesHistoryPage() {
     return filteredSales.slice(start, start + ITEMS_PER_PAGE)
   }, [filteredSales, currentPage])
 
-  const totalSales = localSales.filter((s) => s.status === 'completed').length
-  const totalAmount = localSales
-    .filter((s) => s.status === 'completed')
-    .reduce((acc, s) => acc + Number(s.total), 0)
-  const cancelledAmount = localSales
-    .filter((s) => s.status === 'cancelled')
-    .reduce((acc, s) => acc + Number(s.total), 0)
+  const totalSales = salesSummary?.sales_count || 0
+  const totalAmount = salesSummary?.total_sales || 0
+  const cancelledAmount = salesSummary?.cancelled_amount || 0
 
   return (
     <div className="space-y-6">
@@ -204,7 +181,10 @@ export default function SalesHistoryPage() {
               <Input
                 placeholder="Buscar por ID o total..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
+                  setCurrentPage(1)
+                }}
                 className="pl-9"
               />
             </div>

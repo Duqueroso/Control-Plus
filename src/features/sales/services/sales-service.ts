@@ -1,6 +1,21 @@
 import { supabase } from '@/lib/supabase'
 import type { Sale } from '@/types'
 
+export interface SalesSummary {
+  sales_count: number
+  total_sales: number
+  units_sold: number
+  estimated_profit: number
+  cancelled_count: number
+  cancelled_amount: number
+}
+
+export interface MonthlySalesSummary {
+  month: number
+  sales_count: number
+  total_sales: number
+}
+
 export const salesService = {
   async getSales(): Promise<Sale[]> {
     const { data, error } = await supabase
@@ -10,6 +25,67 @@ export const salesService = {
 
     if (error) throw error
     return data || []
+  },
+
+  async getAllSales(): Promise<Sale[]> {
+    const pageSize = 250
+    const sales: Sale[] = []
+    let offset = 0
+    let totalCount = 0
+
+    do {
+      const { data, error, count } = await supabase
+        .from('sales')
+        .select('*, sale_items(*, products(name, purchase_price))', { count: 'exact' })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + pageSize - 1)
+
+      if (error) throw error
+
+      const page = (data || []) as Sale[]
+      if (offset === 0) totalCount = count ?? page.length
+      if (page.length === 0 && offset < totalCount) {
+        throw new Error('No se pudieron cargar todas las ventas del historial')
+      }
+
+      sales.push(...page)
+      offset += page.length
+    } while (offset < totalCount)
+
+    return sales
+  },
+
+  async getSalesSummary(startAt: string | null = null, endAt: string | null = null): Promise<SalesSummary> {
+    const { data, error } = await supabase.rpc('get_sales_summary', {
+      p_start_at: startAt,
+      p_end_at: endAt,
+    })
+
+    if (error) throw error
+
+    const summary = Array.isArray(data) ? data[0] : data
+    return {
+      sales_count: Number(summary?.sales_count) || 0,
+      total_sales: Number(summary?.total_sales) || 0,
+      units_sold: Number(summary?.units_sold) || 0,
+      estimated_profit: Number(summary?.estimated_profit) || 0,
+      cancelled_count: Number(summary?.cancelled_count) || 0,
+      cancelled_amount: Number(summary?.cancelled_amount) || 0,
+    }
+  },
+
+  async getMonthlySalesSummary(year: number): Promise<MonthlySalesSummary[]> {
+    const { data, error } = await supabase.rpc('get_monthly_sales_summary', {
+      p_year: year,
+    })
+
+    if (error) throw error
+    return (data || []).map((row: MonthlySalesSummary) => ({
+      month: Number(row.month),
+      sales_count: Number(row.sales_count) || 0,
+      total_sales: Number(row.total_sales) || 0,
+    }))
   },
 
   async getSale(id: string): Promise<Sale | null> {
@@ -88,8 +164,8 @@ export const salesService = {
 
     return {
       ...saleData,
-      items: saleItems as any,
-    }
+      items: saleItems,
+    } as Sale & { items: typeof saleItems }
   },
 
   async getTodaySales(): Promise<Sale[]> {
