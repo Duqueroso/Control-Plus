@@ -5,12 +5,38 @@ import type { QuoteCustomer } from '../schemas/quote-schema'
 
 export interface QuoteItem {
   id: string
+  productId?: string | null
   name: string
   description?: string
   imageUrl?: string | null
   unitPrice: number
   quantity: number
   total: number
+}
+
+export interface SavedQuoteItem {
+  id: string
+  quote_id: string
+  product_id: string | null
+  product_name: string
+  description: string
+  quantity: number
+  unit_price: number
+  total: number
+}
+
+export interface SavedQuote {
+  id: string
+  quote_number: string
+  created_by: string
+  customer_name: string
+  customer_email: string
+  customer_phone: string
+  total: number
+  valid_until: string
+  created_at: string
+  updated_at: string
+  quote_items: SavedQuoteItem[]
 }
 
 const colors = {
@@ -56,12 +82,53 @@ async function getStoreSettings(): Promise<StoreSettings> {
   return data.value as StoreSettings
 }
 
-function getNextQuoteNumber(): string {
-  const last = localStorage.getItem('lastQuoteNumber') || 'COT-000'
-  const num = Number.parseInt(last.split('-')[1], 10) + 1
-  const newNumber = `COT-${num.toString().padStart(3, '0')}`
-  localStorage.setItem('lastQuoteNumber', newNumber)
-  return newNumber
+function getDateOnly(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+export async function getRecentQuotes(): Promise<SavedQuote[]> {
+  const { data, error } = await supabase
+    .from('quotes')
+    .select('*, quote_items(*)')
+    .order('updated_at', { ascending: false })
+    .limit(5)
+
+  if (error) throw error
+  return (data || []) as SavedQuote[]
+}
+
+export async function saveQuote(input: {
+  quoteId: string | null
+  customer: QuoteCustomer
+  items: QuoteItem[]
+}): Promise<{ id: string; quote_number: string; valid_until: string }> {
+  const validUntil = new Date()
+  validUntil.setDate(validUntil.getDate() + 8)
+
+  const { data, error } = await supabase.rpc('save_quote', {
+    p_quote_id: input.quoteId,
+    p_customer_name: input.customer.name.trim(),
+    p_customer_email: input.customer.email,
+    p_customer_phone: input.customer.phone,
+    p_valid_until: getDateOnly(validUntil),
+    p_items: input.items.map((item) => ({
+      product_id: item.productId || null,
+      product_name: item.name,
+      description: item.description || '',
+      unit_price: item.unitPrice,
+      quantity: item.quantity,
+    })),
+  })
+
+  if (error) throw error
+
+  const savedQuote = Array.isArray(data) ? data[0] : data
+  if (!savedQuote) throw new Error('No se pudo guardar la cotización')
+
+  return savedQuote
 }
 
 function formatDate(date: Date): string {
@@ -118,14 +185,14 @@ function setTextColor(doc: jsPDF, hex: string): void {
 
 export async function generateQuotePDF(
   items: QuoteItem[],
-  customer: QuoteCustomer
+  customer: QuoteCustomer,
+  quoteNumber: string,
+  validUntilDate: string
 ): Promise<{ quoteNumber: string; date: string; validUntil: string; total: number; pdf: jsPDF }> {
-  const quoteNumber = getNextQuoteNumber()
   const today = new Date()
-  const validUntilDate = new Date(today)
-  validUntilDate.setDate(validUntilDate.getDate() + 8)
   const date = formatDate(today)
-  const validUntil = formatDate(validUntilDate)
+  const [year, month, day] = validUntilDate.split('-').map(Number)
+  const validUntil = formatDate(new Date(year, month - 1, day))
   const total = items.reduce((sum, item) => sum + item.total, 0)
   const store = await getStoreSettings()
   const logoDataUrl = await getLogoDataUrl(store.store_logo)

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, Plus, Trash2, FileText, Loader2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -8,13 +8,14 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { inventoryService } from '@/features/inventory/services/inventory-service'
-import { generateQuotePDF, type QuoteItem } from '../services/quote-service'
+import { generateQuotePDF, saveQuote, type QuoteItem, type SavedQuote } from '../services/quote-service'
 import { quoteCustomerSchema, type QuoteCustomer, type CustomItem } from '../schemas/quote-schema'
 import { toast } from 'sonner'
 
 interface QuoteDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  initialQuote?: SavedQuote | null
 }
 
 interface SelectedProduct {
@@ -26,15 +27,37 @@ interface SelectedProduct {
   quantity: number
 }
 
-export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
+export function QuoteDialog({ open, onOpenChange, initialQuote = null }: QuoteDialogProps) {
+  const queryClient = useQueryClient()
   const [searchQuery, setSearchQuery] = useState('')
-  const [customer, setCustomer] = useState<QuoteCustomer>({
-    name: '',
-    email: '',
-    phone: '',
-  })
-  const [selectedProducts, setSelectedProducts] = useState<SelectedProduct[]>([])
-  const [customItems, setCustomItems] = useState<CustomItem[]>([])
+  const [customer, setCustomer] = useState<QuoteCustomer>(() => ({
+    name: initialQuote?.customer_name || '',
+    email: initialQuote?.customer_email || '',
+    phone: initialQuote?.customer_phone || '',
+  }))
+  const [selectedProducts, setSelectedProducts] = useState<SelectedProduct[]>(() =>
+    (initialQuote?.quote_items || [])
+      .filter((item) => item.product_id !== null)
+      .map((item) => ({
+        id: item.product_id!,
+        name: item.product_name,
+        description: item.description,
+        imageUrl: null,
+        unitPrice: Number(item.unit_price),
+        quantity: Number(item.quantity),
+      }))
+  )
+  const [customItems, setCustomItems] = useState<CustomItem[]>(() =>
+    (initialQuote?.quote_items || [])
+      .filter((item) => item.product_id === null)
+      .map((item) => ({
+        id: `custom-${item.id}`,
+        name: item.product_name,
+        description: item.description,
+        unitPrice: Number(item.unit_price),
+        quantity: Number(item.quantity),
+      }))
+  )
   const [newCustomItem, setNewCustomItem] = useState({
     name: '',
     description: '',
@@ -42,6 +65,10 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
     quantity: 1,
   })
   const [isGenerating, setIsGenerating] = useState(false)
+  const [currentQuoteId, setCurrentQuoteId] = useState<string | null>(initialQuote?.id || null)
+  const [currentQuoteNumber, setCurrentQuoteNumber] = useState<string | null>(
+    initialQuote?.quote_number || null
+  )
 
   const { data: products = [], isLoading: isLoadingProducts } = useQuery({
     queryKey: ['products-all'],
@@ -165,6 +192,7 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
     const allItems: QuoteItem[] = [
       ...selectedProducts.map((p) => ({
         id: p.id,
+        productId: p.id,
         name: p.name,
         description: p.description,
         imageUrl: p.imageUrl,
@@ -174,6 +202,7 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
       })),
       ...customItems.map((item) => ({
         id: item.id,
+        productId: null,
         name: item.name,
         description: item.description,
         unitPrice: item.unitPrice,
@@ -189,16 +218,41 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
 
     setIsGenerating(true)
 
+    let savedQuoteId: string | null = null
+
     try {
-      const { pdf, quoteNumber } = await generateQuotePDF(allItems, customer)
+      const savedQuote = await saveQuote({
+        quoteId: currentQuoteId,
+        customer,
+        items: allItems,
+      })
+      savedQuoteId = savedQuote.id
+      setCurrentQuoteId(savedQuote.id)
+      setCurrentQuoteNumber(savedQuote.quote_number)
+      await queryClient.invalidateQueries({ queryKey: ['quotes'] })
+
+      const { pdf, quoteNumber } = await generateQuotePDF(
+        allItems,
+        customer,
+        savedQuote.quote_number,
+        savedQuote.valid_until
+      )
       pdf.save(`${quoteNumber}.pdf`)
 
-      toast.success(`Cotización ${quoteNumber} generada`)
+      toast.success(
+        initialQuote || currentQuoteId
+          ? `Cotización ${quoteNumber} actualizada`
+          : `Cotización ${quoteNumber} guardada`
+      )
       onOpenChange(false)
       resetForm()
     } catch (error) {
       console.error('PDF generation error:', error)
-      toast.error('Error al generar la cotización')
+      if (savedQuoteId) {
+        toast.error('La cotización se guardó, pero no se pudo generar el PDF')
+      } else {
+        toast.error('No se pudo guardar la cotización')
+      }
     } finally {
       setIsGenerating(false)
     }
@@ -210,6 +264,8 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
     setCustomItems([])
     setSearchQuery('')
     setNewCustomItem({ name: '', description: '', unitPrice: 0, quantity: 1 })
+    setCurrentQuoteId(null)
+    setCurrentQuoteNumber(null)
   }
 
   const handleClose = (open: boolean) => {
@@ -225,7 +281,7 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
         <DialogHeader className="p-6 pb-0">
           <DialogTitle className="flex items-center gap-2 text-xl">
             <FileText className="h-5 w-5" />
-            Nueva Cotización
+            {currentQuoteNumber ? `Editar ${currentQuoteNumber}` : 'Nueva Cotización'}
           </DialogTitle>
         </DialogHeader>
 
@@ -492,7 +548,7 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
             ) : (
               <>
                 <FileText className="h-4 w-4 mr-2" />
-                Generar Cotización
+                {initialQuote || currentQuoteId ? 'Guardar cambios y generar PDF' : 'Guardar y generar PDF'}
               </>
             )}
           </Button>
