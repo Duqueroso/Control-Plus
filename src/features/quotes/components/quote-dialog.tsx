@@ -7,8 +7,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import jsPDF from 'jspdf'
-import html2canvas from 'html2canvas'
 import { inventoryService } from '@/features/inventory/services/inventory-service'
 import { generateQuotePDF, type QuoteItem } from '../services/quote-service'
 import { quoteCustomerSchema, type QuoteCustomer, type CustomItem } from '../schemas/quote-schema'
@@ -192,53 +190,8 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
     setIsGenerating(true)
 
     try {
-      const { pdfContent, quoteNumber } = await generateQuotePDF(allItems, customer)
-
-      const iframe = document.createElement('iframe')
-      iframe.style.position = 'absolute'
-      iframe.style.left = '-9999px'
-      iframe.style.top = '0'
-      iframe.style.width = '794px'
-      iframe.style.height = '1123px'
-      iframe.style.background = 'white'
-      document.body.appendChild(iframe)
-
-      const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document
-      if (!iframeDoc) throw new Error('Could not access iframe document')
-
-      iframeDoc.open()
-      iframeDoc.write(pdfContent)
-      iframeDoc.close()
-
-      await new Promise(resolve => {
-        if (iframeDoc.body) {
-          iframeDoc.body.style.margin = '0'
-          iframeDoc.documentElement.style.margin = '0'
-        }
-        setTimeout(resolve, 100)
-      })
-
-      const canvas = await html2canvas(iframeDoc.documentElement, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        width: 794,
-        height: 1123
-      })
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.98)
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      })
-
-      const imgWidth = 210
-      const imgHeight = (canvas.height * imgWidth) / canvas.width
-      pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, imgHeight)
+      const { pdf, quoteNumber } = await generateQuotePDF(allItems, customer)
       pdf.save(`${quoteNumber}.pdf`)
-
-      document.body.removeChild(iframe)
 
       toast.success(`Cotización ${quoteNumber} generada`)
       onOpenChange(false)
@@ -268,7 +221,7 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0">
+      <DialogContent className="w-[calc(100vw-1rem)] max-w-5xl h-[90vh] flex flex-col p-0">
         <DialogHeader className="p-6 pb-0">
           <DialogTitle className="flex items-center gap-2 text-xl">
             <FileText className="h-5 w-5" />
@@ -276,8 +229,8 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex-1 overflow-hidden flex gap-6 p-6 pt-4">
-          <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row gap-4 lg:gap-6 p-4 md:p-6 pt-4">
+          <div className="flex-1 min-h-[300px] lg:min-h-0 flex flex-col min-w-0">
             <div className="flex items-center gap-4 mb-4">
               <div className="flex-1 relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -346,18 +299,20 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
               <div className="flex items-center justify-between mb-3">
                 <h4 className="font-medium text-sm">Item Personalizado</h4>
               </div>
-              <div className="grid grid-cols-12 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-12 gap-2">
                 <Input
                   placeholder="Nombre"
                   value={newCustomItem.name}
                   onChange={(e) => setNewCustomItem({ ...newCustomItem, name: e.target.value })}
-                  className="col-span-4 h-9"
+                  aria-label="Nombre del item personalizado"
+                  className="col-span-2 sm:col-span-4 h-9"
                 />
                 <Input
                   placeholder="Descripción"
                   value={newCustomItem.description}
                   onChange={(e) => setNewCustomItem({ ...newCustomItem, description: e.target.value })}
-                  className="col-span-4 h-9"
+                  aria-label="Descripción del item personalizado"
+                  className="col-span-2 sm:col-span-4 h-9"
                 />
                 <Input
                   type="number"
@@ -365,7 +320,8 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
                   min="0"
                   value={newCustomItem.unitPrice || ''}
                   onChange={(e) => setNewCustomItem({ ...newCustomItem, unitPrice: parseFloat(e.target.value) || 0 })}
-                  className="col-span-2 h-9"
+                  aria-label="Precio del item personalizado"
+                  className="h-9"
                 />
                 <Input
                   type="number"
@@ -373,16 +329,17 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
                   min="1"
                   value={newCustomItem.quantity}
                   onChange={(e) => setNewCustomItem({ ...newCustomItem, quantity: parseInt(e.target.value) || 1 })}
-                  className="col-span-1 h-9"
+                  aria-label="Cantidad del item personalizado"
+                  className="h-9"
                 />
-                <Button onClick={addCustomItem} size="sm" className="h-9 px-2">
+                <Button onClick={addCustomItem} size="sm" className="h-9 px-2" aria-label="Agregar item personalizado">
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
             </div>
           </div>
 
-          <div className="w-80 flex flex-col bg-muted/30 rounded-lg p-4">
+          <div className="w-full lg:w-80 lg:shrink-0 max-h-[45%] lg:max-h-none min-h-[240px] lg:min-h-0 shrink-0 flex flex-col bg-[#001D39]/[0.04] border border-[#001D39]/10 rounded-xl p-3 lg:p-4">
             <h4 className="font-medium text-sm mb-3">Datos del Cliente</h4>
             <div className="space-y-3 mb-4">
               <div className="space-y-1">
@@ -429,7 +386,7 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
                   {selectedProducts.map((item) => (
                     <div key={item.id} className="flex items-center gap-2 p-2 bg-background rounded-lg">
                       <div className="flex-1 min-w-0">
-                        <div className="font-medium text-xs truncate">{item.name}</div>
+                        <div className="font-medium text-xs truncate" title={item.name}>{item.name}</div>
                         <div className="text-xs text-muted-foreground">
                           {formatCurrency(item.unitPrice)} x {item.quantity}
                         </div>
@@ -466,7 +423,7 @@ export function QuoteDialog({ open, onOpenChange }: QuoteDialogProps) {
                   {customItems.map((item) => (
                     <div key={item.id} className="flex items-center gap-2 p-2 bg-background rounded-lg">
                       <div className="flex-1 min-w-0">
-                        <div className="font-medium text-xs truncate">{item.name}</div>
+                        <div className="font-medium text-xs truncate" title={item.name}>{item.name}</div>
                         {item.description && (
                           <div className="text-xs text-muted-foreground truncate">{item.description}</div>
                         )}
